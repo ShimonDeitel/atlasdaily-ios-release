@@ -1,242 +1,396 @@
 import SwiftUI
-import Charts
 
+/// InsightsView — Pro feature: history, streaks, region progress, quiz mode.
 struct InsightsView: View {
     @EnvironmentObject var appModel: AppModel
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
 
-    @State private var selectedSegment = 0
-    private let segments = ["History", "Dual Wave", "Insights"]
+    @State private var selectedTab = 0
+    @State private var showQuiz = false
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                QMBackground()
+        ZStack {
+            QMBackground()
+            NavigationStack {
+                VStack(spacing: 0) {
+                    // Tab picker
+                    Picker("Section", selection: $selectedTab) {
+                        Text("Progress").tag(0)
+                        Text("History").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
 
-                if !store.isPro {
-                    VStack(spacing: 16) {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 48))
+                    if selectedTab == 0 {
+                        progressTab
+                    } else {
+                        historyTab
+                    }
+                }
+                .navigationTitle("World Progress")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Done") { dismiss() }
                             .foregroundStyle(Color.qmAccent)
-                        Text("Tideline Pro Required")
-                            .font(.title2.weight(.bold))
-                        Text("Unlock multi-month history, dual-wave comparison and insights.")
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 32)
-                        Button("Dismiss") { dismiss() }
-                            .softButton()
                     }
-                } else {
-                    ScrollView {
-                        VStack(spacing: 24) {
-                            Picker("View", selection: $selectedSegment) {
-                                ForEach(0..<segments.count, id: \.self) { i in
-                                    Text(segments[i]).tag(i)
-                                }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            Haptics.tap()
+                            showQuiz = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "questionmark.circle")
+                                Text("Quiz")
+                                    .font(.subheadline.weight(.medium))
                             }
-                            .pickerStyle(.segmented)
-                            .padding(.horizontal, 16)
-
-                            switch selectedSegment {
-                            case 0: historySection
-                            case 1: dualWaveSection
-                            default: insightsSection
-                            }
-
-                            Spacer(minLength: 32)
+                            .foregroundStyle(Color.qmAccent)
                         }
-                        .padding(.top, 8)
+                        .disabled(appModel.learnedPlaces.isEmpty)
                     }
                 }
-            }
-            .navigationTitle("Insights")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Done") { dismiss() }
+                .sheet(isPresented: $showQuiz) {
+                    QuizView()
+                        .environmentObject(appModel)
                 }
             }
         }
     }
 
-    // MARK: - History
-    private var historySection: some View {
-        VStack(spacing: 16) {
-            // Full history chart
-            if appModel.allEntries.isEmpty {
-                Text("No data yet. Start logging your energy each day.")
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(32)
-            } else {
-                let sorted = appModel.allEntries.sorted { $0.date < $1.date }
-                Chart {
-                    ForEach(Array(sorted.enumerated()), id: \.offset) { idx, entry in
-                        LineMark(
-                            x: .value("Day", idx),
-                            y: .value("Level", entry.level)
-                        )
-                        .foregroundStyle(Color.qmAccent)
-                        .lineStyle(StrokeStyle(lineWidth: 2))
-                        .interpolationMethod(.catmullRom)
+    // MARK: Progress tab
 
-                        AreaMark(
-                            x: .value("Day", idx),
-                            yStart: .value("Base", 0),
-                            yEnd: .value("Level", entry.level)
-                        )
-                        .foregroundStyle(Color.qmAccent.opacity(0.15))
-                        .interpolationMethod(.catmullRom)
-                    }
+    private var progressTab: some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                // Streak + totals
+                HStack(spacing: 12) {
+                    MetricTile(
+                        value: "\(appModel.currentStreak)",
+                        label: "Day Streak"
+                    )
+                    MetricTile(
+                        value: "\(appModel.learnedPlaces.count)/\(appModel.allPlaces.count)",
+                        label: "Places Learned"
+                    )
                 }
-                .chartYScale(domain: 0...10)
-                .chartXAxis(.hidden)
-                .frame(height: 180)
-                .padding(.horizontal, 16)
 
-                // Entry list
-                LazyVStack(spacing: 1) {
-                    ForEach(sorted.reversed()) { entry in
-                        HStack {
-                            Text(entry.date, style: .date)
-                                .font(.subheadline)
-                            Spacer()
-                            Text(entry.partOfDay.capitalized)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Text("\(entry.level)")
-                                .font(.headline.monospacedDigit())
-                                .foregroundStyle(Color.qmAccent)
-                                .frame(width: 28, alignment: .trailing)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(Color.qmCard)
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .padding(.horizontal, 16)
+                // Region breakdown
+                regionBreakdownSection
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .padding(.bottom, 40)
         }
     }
 
-    // MARK: - Dual Wave
-    private var dualWaveSection: some View {
-        VStack(spacing: 16) {
-            Text("Morning vs Evening")
+    private var regionBreakdownSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("By Region")
                 .font(.headline)
-
-            let mornings = appModel.allEntries.filter { $0.partOfDay == "morning" }.sorted { $0.date < $1.date }
-            let evenings = appModel.allEntries.filter { $0.partOfDay == "evening" }.sorted { $0.date < $1.date }
-
-            if mornings.isEmpty && evenings.isEmpty {
-                Text("Use the morning/evening toggle when logging to see your dual-wave comparison.")
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(32)
-            } else {
-                Chart {
-                    ForEach(Array(mornings.enumerated()), id: \.offset) { idx, entry in
-                        LineMark(
-                            x: .value("Day", idx),
-                            y: .value("Morning", entry.level),
-                            series: .value("Time", "Morning")
-                        )
-                        .foregroundStyle(Color.qmAccent)
-                        .interpolationMethod(.catmullRom)
-                    }
-                    ForEach(Array(evenings.enumerated()), id: \.offset) { idx, entry in
-                        LineMark(
-                            x: .value("Day", idx),
-                            y: .value("Evening", entry.level),
-                            series: .value("Time", "Evening")
-                        )
-                        .foregroundStyle(Color.qmCorrect)
-                        .interpolationMethod(.catmullRom)
-                    }
-                }
-                .chartYScale(domain: 0...10)
-                .chartXAxis(.hidden)
-                .chartLegend(.visible)
-                .frame(height: 180)
-                .padding(.horizontal, 16)
-
-                HStack(spacing: 16) {
-                    HStack(spacing: 6) {
-                        Circle().fill(Color.qmAccent).frame(width: 10, height: 10)
-                        Text("Morning").font(.caption).foregroundStyle(.secondary)
-                    }
-                    HStack(spacing: 6) {
-                        Circle().fill(Color.qmCorrect).frame(width: 10, height: 10)
-                        Text("Evening").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-    }
-
-    // MARK: - Insights
-    private var insightsSection: some View {
-        VStack(spacing: 16) {
-            HStack(spacing: 12) {
-                MetricTile(
-                    value: String(format: "%.1f", appModel.sevenDayAverage),
-                    label: "7-day avg"
-                )
-                MetricTile(
-                    value: "\(appModel.currentStreak)",
-                    label: "Day streak"
-                )
-                MetricTile(
-                    value: appModel.bestTimeOfDay,
-                    label: "Best time"
-                )
-            }
-
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Energy Insights")
-                    .font(.headline)
-
-                insightRow(
-                    icon: "sun.max",
-                    title: "Best time of day",
-                    value: appModel.bestTimeOfDay
-                )
-                insightRow(
-                    icon: "flame",
-                    title: "Current streak",
-                    value: "\(appModel.currentStreak) days"
-                )
-                insightRow(
-                    icon: "chart.line.uptrend.xyaxis",
-                    title: "Total entries",
-                    value: "\(appModel.allEntries.count)"
-                )
-                insightRow(
-                    icon: "waveform.path.ecg",
-                    title: "Average energy",
-                    value: String(format: "%.1f / 10", appModel.sevenDayAverage)
-                )
-            }
-            .qmCard()
-        }
-        .padding(.horizontal, 16)
-    }
-
-    private func insightRow(icon: String, title: String, value: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .foregroundStyle(Color.qmAccent)
-                .frame(width: 24)
-            Text(title)
-                .font(.subheadline)
-            Spacer()
-            Text(value)
-                .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
+
+            let regions = appModel.regionProgress().sorted { $0.region < $1.region }
+
+            if regions.isEmpty {
+                Text("No region data yet.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 20)
+            } else {
+                ForEach(regions, id: \.region) { rp in
+                    regionRow(rp)
+                }
+            }
         }
+        .qmCard()
+    }
+
+    private func regionRow(_ rp: RegionProgress) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(rp.region)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text("\(rp.placesLearned)/\(rp.totalPlaces)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.qmAccent)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.qmField)
+                        .frame(height: 6)
+                    Capsule()
+                        .fill(Color.qmAccent)
+                        .frame(
+                            width: rp.totalPlaces > 0
+                                ? geo.size.width * CGFloat(rp.placesLearned) / CGFloat(rp.totalPlaces)
+                                : 0,
+                            height: 6
+                        )
+                        .animation(.easeInOut(duration: 0.4), value: rp.placesLearned)
+                }
+            }
+            .frame(height: 6)
+        }
+    }
+
+    // MARK: History tab
+
+    private var historyTab: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                if appModel.learnedPlaces.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 40))
+                            .foregroundStyle(Color.qmAccent.opacity(0.4))
+                        Text("No places learned yet.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Text("Mark today's place as learned to start your journey.")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 40)
+                } else {
+                    ForEach(appModel.learnedPlaces.sorted { $0.dateUnlocked > $1.dateUnlocked },
+                            id: \.id) { place in
+                        historyRow(place)
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .padding(.bottom, 40)
+        }
+    }
+
+    private func historyRow(_ place: Place) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: iconForKind(place.kind))
+                .font(.title2)
+                .foregroundStyle(Color.qmAccent)
+                .frame(width: 36)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(place.name)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                HStack(spacing: 6) {
+                    Text(place.region)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if !place.capital.isEmpty {
+                        Text("·")
+                            .foregroundStyle(.tertiary)
+                        Text(place.capital)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Spacer()
+            Text(place.dateUnlocked, style: .date)
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        }
+        .qmCard(cornerRadius: 14)
+    }
+
+    private func iconForKind(_ kind: String) -> String {
+        switch kind {
+        case "country": return "flag"
+        case "capital": return "building.columns"
+        case "wonder": return "star"
+        default: return "mappin"
+        }
+    }
+}
+
+// MARK: - Quiz View
+
+struct QuizView: View {
+    @EnvironmentObject var appModel: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var quizPlaces: [Place] = []
+    @State private var currentIndex = 0
+    @State private var answer = ""
+    @State private var submitted = false
+    @State private var correct: Bool? = nil
+    @State private var score = 0
+
+    private var current: Place? {
+        guard currentIndex < quizPlaces.count else { return nil }
+        return quizPlaces[currentIndex]
+    }
+
+    var body: some View {
+        ZStack {
+            QMBackground()
+            NavigationStack {
+                Group {
+                    if quizPlaces.isEmpty {
+                        VStack(spacing: 12) {
+                            Text("No places to quiz on yet.")
+                                .font(.headline)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if currentIndex >= quizPlaces.count {
+                        quizComplete
+                    } else if let place = current {
+                        quizCard(place)
+                    }
+                }
+                .navigationTitle("Quiz")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("End") { dismiss() }
+                            .foregroundStyle(Color.qmAccent)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Text("\(currentIndex + 1)/\(quizPlaces.count)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .onAppear {
+            quizPlaces = appModel.quizPlaces().filter { !$0.capital.isEmpty }
+        }
+    }
+
+    private func quizCard(_ place: Place) -> some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                VStack(spacing: 10) {
+                    Text("What is the capital of")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Text(place.name)
+                        .font(.title.weight(.bold))
+                        .foregroundStyle(.primary)
+                    Text(place.region)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: .infinity)
+                .qmCard()
+
+                if !submitted {
+                    VStack(spacing: 14) {
+                        TextField("Capital city…", text: $answer)
+                            .textFieldStyle(.plain)
+                            .font(.body)
+                            .padding(14)
+                            .background(Color.qmField, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.words)
+
+                        Button {
+                            submitAnswer(place)
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Text("Submit")
+                                Spacer()
+                            }
+                        }
+                        .prominentButton()
+                        .disabled(answer.isEmpty)
+                        .opacity(answer.isEmpty ? 0.5 : 1)
+                    }
+                    .padding(.horizontal, 4)
+                } else {
+                    resultCard(place)
+
+                    Button {
+                        nextQuestion()
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text(currentIndex + 1 < quizPlaces.count ? "Next Place" : "See Results")
+                            Spacer()
+                        }
+                    }
+                    .prominentButton()
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 20)
+            .padding(.bottom, 40)
+        }
+    }
+
+    private func resultCard(_ place: Place) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: correct == true ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .font(.title)
+                .foregroundStyle(correct == true ? Color.qmCorrect : Color.qmWrong)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(correct == true ? "Correct!" : "Not quite")
+                    .font(.headline)
+                    .foregroundStyle(correct == true ? Color.qmCorrect : Color.qmWrong)
+                Text("Capital: \(place.capital)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .qmCard()
+    }
+
+    private var quizComplete: some View {
+        VStack(spacing: 24) {
+            Image(systemName: "globe.americas.fill")
+                .font(.system(size: 56))
+                .foregroundStyle(Color.qmAccent)
+            Text("Quiz Complete!")
+                .font(.title.weight(.bold))
+            Text("You scored \(score) out of \(quizPlaces.count)")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+
+            MetricTile(
+                value: "\(Int(Double(score) / Double(max(1, quizPlaces.count)) * 100))%",
+                label: "Accuracy"
+            )
+            .frame(maxWidth: 200)
+
+            Button("Close") { dismiss() }
+                .prominentButton()
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func submitAnswer(_ place: Place) {
+        let norm = answer.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let expected = place.capital.lowercased()
+        let isCorrect = norm == expected || expected.hasPrefix(norm) || norm.hasPrefix(expected)
+        correct = isCorrect
+        submitted = true
+        if isCorrect {
+            score += 1
+            Haptics.success()
+        } else {
+            Haptics.warning()
+        }
+    }
+
+    private func nextQuestion() {
+        currentIndex += 1
+        answer = ""
+        submitted = false
+        correct = nil
     }
 }
